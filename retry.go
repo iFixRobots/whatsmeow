@@ -246,12 +246,6 @@ func (cli *Client) handleRetryReceipt(ctx context.Context, receipt *events.Recei
 
 	var fbSKDM *waMsgTransport.MessageTransport_Protocol_Ancillary_SenderKeyDistributionMessage
 	var fbDSM *waMsgTransport.MessageTransport_Protocol_Integral_DeviceSentMessage
-	var fbBackupDirective *waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective
-	if msg.fb != nil && msg.fb.GetPayload() == nil && !receipt.IsGroup {
-		fbBackupDirective = &waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective{
-			ActionType: waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective_NOOP.Enum(),
-		}
-	}
 	if receipt.IsGroup {
 		builder := groups.NewGroupSessionBuilder(cli.Store, pbSerializer)
 		senderKeyName := protocol.NewSenderKeyName(receipt.Chat.String(), cli.getOwnLID().SignalAddress())
@@ -364,7 +358,7 @@ func (cli *Client) handleRetryReceipt(ctx context.Context, receipt *events.Recei
 				Version: proto.Int32(FBMessageApplicationVersion),
 			},
 			FutureProof: waCommon.FutureProofBehavior_PLACEHOLDER.Enum(),
-		}, fbSKDM, fbDSM, fbBackupDirective, receipt.Sender, bundle, encAttrs)
+		}, fbSKDM, fbDSM, getFBBackupDirective(msg.fb), receipt.Sender, bundle, encAttrs)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to encrypt message for retry: %w", err)

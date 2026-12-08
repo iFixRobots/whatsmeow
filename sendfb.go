@@ -158,13 +158,7 @@ func (cli *Client) SendFBMessage(
 			err = fmt.Errorf("peer messages to fb are not yet supported")
 			//data, err = cli.sendPeerMessage(to, req.ID, message, &resp.DebugTimings)
 		} else {
-			var backupDirective *waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective
-			if message == nil {
-				backupDirective = &waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective{
-					ActionType: waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective_NOOP.Enum(),
-				}
-			}
-			data, phash, err = cli.sendDMV3(ctx, to, ownID, req.ID, messageApp, msgAttrs, frankingTag, backupDirective, &resp.DebugTimings)
+			data, phash, err = cli.sendDMV3(ctx, to, ownID, req.ID, messageApp, msgAttrs, frankingTag, getFBBackupDirective(messageAppProto), &resp.DebugTimings)
 		}
 	default:
 		err = fmt.Errorf("%w %s", ErrUnknownServer, to.Server)
@@ -359,6 +353,15 @@ type messageAttrs struct {
 	Edit        types.EditAttribute
 	DecryptFail events.DecryptFailMode
 	PollType    string
+}
+
+func getFBBackupDirective(msg *waMsgApplication.MessageApplication) *waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective {
+	if msg.GetPayload() == nil {
+		return &waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective{
+			ActionType: waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective_NOOP.Enum(),
+		}
+	}
+	return nil
 }
 
 func getAttrsFromFBMessage(msg armadillo.MessageApplicationSub) (attrs messageAttrs) {
