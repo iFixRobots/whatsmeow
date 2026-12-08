@@ -89,6 +89,7 @@ func (cli *Client) SendFBMessage(
 				Version: proto.Int32(FBArmadilloMessageVersion),
 			},
 		}
+	case nil:
 	default:
 		err = fmt.Errorf("unsupported message type %T", message)
 		return
@@ -100,12 +101,14 @@ func (cli *Client) SendFBMessage(
 	metadata.FrankingKey = random.Bytes(32)
 	msgAttrs := getAttrsFromFBMessage(message)
 	messageAppProto := &waMsgApplication.MessageApplication{
-		Payload: &waMsgApplication.MessageApplication_Payload{
+		Metadata: metadata,
+	}
+	if message != nil {
+		messageAppProto.Payload = &waMsgApplication.MessageApplication_Payload{
 			Content: &waMsgApplication.MessageApplication_Payload_SubProtocol{
 				SubProtocol: &subproto,
 			},
-		},
-		Metadata: metadata,
+		}
 	}
 	messageApp, err := proto.Marshal(messageAppProto)
 	if err != nil {
@@ -155,7 +158,13 @@ func (cli *Client) SendFBMessage(
 			err = fmt.Errorf("peer messages to fb are not yet supported")
 			//data, err = cli.sendPeerMessage(to, req.ID, message, &resp.DebugTimings)
 		} else {
-			data, phash, err = cli.sendDMV3(ctx, to, ownID, req.ID, messageApp, msgAttrs, frankingTag, &resp.DebugTimings)
+			var backupDirective *waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective
+			if message == nil {
+				backupDirective = &waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective{
+					ActionType: waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective_NOOP.Enum(),
+				}
+			}
+			data, phash, err = cli.sendDMV3(ctx, to, ownID, req.ID, messageApp, msgAttrs, frankingTag, backupDirective, &resp.DebugTimings)
 		}
 	default:
 		err = fmt.Errorf("%w %s", ErrUnknownServer, to.Server)
@@ -285,7 +294,7 @@ func (cli *Client) sendGroupV3(
 	timings.GroupEncrypt = time.Since(start)
 
 	node, allDevices, err := cli.prepareMessageNodeV3(
-		ctx, to, ownID, id, nil, skdm, msgAttrs, frankingTag, groupMeta.Members, timings,
+		ctx, to, ownID, id, nil, skdm, nil, msgAttrs, frankingTag, groupMeta.Members, timings,
 	)
 	if err != nil {
 		return "", nil, err
@@ -320,6 +329,7 @@ func (cli *Client) sendDMV3(
 	messageApp []byte,
 	msgAttrs messageAttrs,
 	frankingTag []byte,
+	backupDirective *waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective,
 	timings *MessageDebugTimings,
 ) ([]byte, string, error) {
 	payload := &waMsgTransport.MessageTransport_Payload{
@@ -330,7 +340,7 @@ func (cli *Client) sendDMV3(
 		FutureProof: waCommon.FutureProofBehavior_PLACEHOLDER.Enum(),
 	}
 
-	node, allDevices, err := cli.prepareMessageNodeV3(ctx, to, ownID, id, payload, nil, msgAttrs, frankingTag, []types.JID{to, ownID.ToNonAD()}, timings)
+	node, allDevices, err := cli.prepareMessageNodeV3(ctx, to, ownID, id, payload, nil, backupDirective, msgAttrs, frankingTag, []types.JID{to, ownID.ToNonAD()}, timings)
 	if err != nil {
 		return nil, "", err
 	}
@@ -444,6 +454,7 @@ func (cli *Client) prepareMessageNodeV3(
 	id types.MessageID,
 	payload *waMsgTransport.MessageTransport_Payload,
 	skdm *waMsgTransport.MessageTransport_Protocol_Ancillary_SenderKeyDistributionMessage,
+	backupDirective *waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective,
 	msgAttrs messageAttrs,
 	frankingTag []byte,
 	participants []types.JID,
@@ -479,7 +490,7 @@ func (cli *Client) prepareMessageNodeV3(
 	}
 
 	start = time.Now()
-	participantNodes, err := cli.encryptMessageForDevicesV3(ctx, allDevices, ownID, id, payload, skdm, dsm, encAttrs)
+	participantNodes, err := cli.encryptMessageForDevicesV3(ctx, allDevices, ownID, id, payload, skdm, dsm, backupDirective, encAttrs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -531,6 +542,7 @@ func (cli *Client) encryptMessageForDevicesV3(
 	payload *waMsgTransport.MessageTransport_Payload,
 	skdm *waMsgTransport.MessageTransport_Protocol_Ancillary_SenderKeyDistributionMessage,
 	dsm *waMsgTransport.MessageTransport_Protocol_Integral_DeviceSentMessage,
+	backupDirective *waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective,
 	encAttrs waBinary.Attrs,
 ) ([]waBinary.Node, error) {
 	participantNodes := make([]waBinary.Node, 0, len(allDevices))
@@ -565,7 +577,7 @@ func (cli *Client) encryptMessageForDevicesV3(
 		if jid.User == ownID.User {
 			dsmForDevice = dsm
 		}
-		encrypted, err := cli.encryptMessageForDeviceAndWrapV3(ctx, payload, skdm, dsmForDevice, jid, bundles[jid], encAttrs)
+		encrypted, err := cli.encryptMessageForDeviceAndWrapV3(ctx, payload, skdm, dsmForDevice, backupDirective, jid, bundles[jid], encAttrs)
 		if err != nil {
 			// TODO return these errors if it's a fatal one (like context cancellation or database)
 			cli.Log.Warnf("Failed to encrypt %s for %s: %v", id, jid, err)
@@ -588,11 +600,12 @@ func (cli *Client) encryptMessageForDeviceAndWrapV3(
 	payload *waMsgTransport.MessageTransport_Payload,
 	skdm *waMsgTransport.MessageTransport_Protocol_Ancillary_SenderKeyDistributionMessage,
 	dsm *waMsgTransport.MessageTransport_Protocol_Integral_DeviceSentMessage,
+	backupDirective *waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective,
 	to types.JID,
 	bundle *prekey.Bundle,
 	encAttrs waBinary.Attrs,
 ) (*waBinary.Node, error) {
-	node, err := cli.encryptMessageForDeviceV3(ctx, payload, skdm, dsm, to, bundle, encAttrs)
+	node, err := cli.encryptMessageForDeviceV3(ctx, payload, skdm, dsm, backupDirective, to, bundle, encAttrs)
 	if err != nil {
 		return nil, err
 	}
@@ -608,6 +621,7 @@ func (cli *Client) encryptMessageForDeviceV3(
 	payload *waMsgTransport.MessageTransport_Payload,
 	skdm *waMsgTransport.MessageTransport_Protocol_Ancillary_SenderKeyDistributionMessage,
 	dsm *waMsgTransport.MessageTransport_Protocol_Integral_DeviceSentMessage,
+	backupDirective *waMsgTransport.MessageTransport_Protocol_Ancillary_BackupDirective,
 	to types.JID,
 	bundle *prekey.Bundle,
 	extraAttrs waBinary.Attrs,
@@ -644,7 +658,7 @@ func (cli *Client) encryptMessageForDeviceV3(
 				Skdm:               skdm,
 				DeviceListMetadata: nil,
 				Icdc:               nil,
-				BackupDirective:    nil,
+				BackupDirective:    backupDirective,
 			},
 		},
 	})
