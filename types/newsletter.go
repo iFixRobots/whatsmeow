@@ -141,6 +141,20 @@ type NewsletterThreadMetadata struct {
 	//State           NewsletterState         `json:"-"`
 }
 
+func (ntm *NewsletterThreadMetadata) UnmarshalJSON(data []byte) error {
+	type alias NewsletterThreadMetadata
+	if err := json.Unmarshal(data, (*alias)(ntm)); err != nil {
+		return err
+	}
+	if ntm.Picture != nil && ntm.Picture.DirectPath == "" {
+		ntm.Picture = nil
+	}
+	if ntm.Preview.DirectPath == "" {
+		ntm.Preview = ProfilePictureInfo{}
+	}
+	return nil
+}
+
 type NewsletterText struct {
 	Text       string                   `json:"text"`
 	ID         string                   `json:"id"`
