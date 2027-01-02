@@ -181,6 +181,8 @@ func (cli *Client) handleConnectSuccess(ctx context.Context, node *waBinary.Node
 		} else {
 			cli.Log.Infof("Updated LID to %s", cli.Store.LID)
 		}
+	}
+	if !cli.Store.LID.IsEmpty() {
 		cli.StoreLIDPNMapping(ctx, cli.Store.GetLID(), cli.Store.GetJID())
 	}
 	cli.deleteExpiredPrivacyTokens()

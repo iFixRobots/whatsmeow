@@ -1124,6 +1124,16 @@ func (cli *Client) ParseWebMessage(chatJID types.JID, webMsg *waWeb.WebMessageIn
 	return evt, nil
 }
 
+func (cli *Client) conflictsWithOwnLIDMapping(lid, pn types.JID) bool {
+	ownLID := cli.getOwnLID()
+	ownPN := cli.getOwnID()
+	if ownLID.IsEmpty() || ownPN.IsEmpty() {
+		return false
+	}
+	return (lid.User == ownLID.User && pn.User != ownPN.User) ||
+		(pn.User == ownPN.User && lid.User != ownLID.User)
+}
+
 func (cli *Client) StoreLIDPNMapping(ctx context.Context, first, second types.JID) {
 	var lid, pn types.JID
 	if first.Server == types.HiddenUserServer && second.Server == types.DefaultUserServer {
@@ -1135,7 +1145,48 @@ func (cli *Client) StoreLIDPNMapping(ctx context.Context, first, second types.JI
 	} else {
 		return
 	}
+	if cli.conflictsWithOwnLIDMapping(lid, pn) {
+		cli.Log.Debugf("Ignoring conflicting own LID-PN mapping %s -> %s", lid, pn)
+		return
+	}
 	err := cli.Store.LIDs.PutLIDMapping(ctx, lid, pn)
+	if err != nil {
+		cli.Log.Errorf("Failed to store LID-PN mapping for %s -> %s: %v", lid, pn, err)
+	}
+}
+
+func (cli *Client) storePeerRecipientLIDPNMapping(ctx context.Context, first, second types.JID) {
+	var lid, pn types.JID
+	if first.Server == types.HiddenUserServer && second.Server == types.DefaultUserServer {
+		lid = first
+		pn = second
+	} else if first.Server == types.DefaultUserServer && second.Server == types.HiddenUserServer {
+		lid = second
+		pn = first
+	} else {
+		return
+	}
+	existingPN, err := cli.Store.GetAltJID(ctx, lid)
+	if err != nil {
+		cli.Log.Warnf("Failed to check existing PN for LID %s: %v", lid, err)
+		return
+	} else if !existingPN.IsEmpty() {
+		if existingPN.User != pn.User {
+			cli.Log.Debugf("Ignoring conflicting peer recipient PN %s for LID %s (already mapped to %s)", pn, lid, existingPN)
+		}
+		return
+	}
+	existingLID, err := cli.Store.GetAltJID(ctx, pn)
+	if err != nil {
+		cli.Log.Warnf("Failed to check existing LID for PN %s: %v", pn, err)
+		return
+	} else if !existingLID.IsEmpty() {
+		if existingLID.User != lid.User {
+			cli.Log.Debugf("Ignoring conflicting peer recipient LID %s for PN %s (already mapped to %s)", lid, pn, existingLID)
+		}
+		return
+	}
+	err = cli.Store.LIDs.PutLIDMapping(ctx, lid, pn)
 	if err != nil {
 		cli.Log.Errorf("Failed to store LID-PN mapping for %s -> %s: %v", lid, pn, err)
 	}

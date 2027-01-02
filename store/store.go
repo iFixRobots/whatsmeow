@@ -317,8 +317,18 @@ func (device *Device) GetAltJID(ctx context.Context, jid types.JID) (types.JID, 
 	if device == nil {
 		return types.EmptyJID, nil
 	} else if jid.Server == types.DefaultUserServer {
+		if ownID := device.GetJID(); !ownID.IsEmpty() && jid.User == ownID.User {
+			if ownLID := device.GetLID(); !ownLID.IsEmpty() {
+				return types.JID{User: ownLID.User, Device: jid.Device, Server: types.HiddenUserServer}, nil
+			}
+		}
 		return device.LIDs.GetLIDForPN(ctx, jid)
 	} else if jid.Server == types.HiddenUserServer {
+		if ownLID := device.GetLID(); !ownLID.IsEmpty() && jid.User == ownLID.User {
+			if ownID := device.GetJID(); !ownID.IsEmpty() {
+				return types.JID{User: ownID.User, Device: jid.Device, Server: types.DefaultUserServer}, nil
+			}
+		}
 		return device.LIDs.GetPNForLID(ctx, jid)
 	} else {
 		return types.EmptyJID, nil

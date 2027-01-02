@@ -51,7 +51,7 @@ func (cli *Client) handleEncryptedMessage(ctx context.Context, node *waBinary.No
 	if !info.SenderAlt.IsEmpty() {
 		cli.StoreLIDPNMapping(ctx, info.SenderAlt, info.Sender)
 	} else if !info.RecipientAlt.IsEmpty() {
-		cli.StoreLIDPNMapping(ctx, info.RecipientAlt, info.Chat)
+		cli.storePeerRecipientLIDPNMapping(ctx, info.RecipientAlt, info.Chat)
 	}
 	if info.VerifiedName != nil && len(info.VerifiedName.Details.GetVerifiedName()) > 0 {
 		go cli.updateBusinessName(ctx, info.Sender, info.SenderAlt, info, info.VerifiedName.Details.GetVerifiedName())
@@ -140,8 +140,14 @@ func (cli *Client) parseMessageSource(node *waBinary.Node, requireParticipant bo
 		}
 		if source.Chat.Server == types.HiddenUserServer || source.Chat.Server == types.HostedLIDServer {
 			source.RecipientAlt = ag.OptionalJIDOrEmpty("peer_recipient_pn")
+			if !source.RecipientAlt.IsEmpty() && cli.conflictsWithOwnLIDMapping(source.Chat, source.RecipientAlt) {
+				source.RecipientAlt = types.EmptyJID
+			}
 		} else {
 			source.RecipientAlt = ag.OptionalJIDOrEmpty("peer_recipient_lid")
+			if !source.RecipientAlt.IsEmpty() && cli.conflictsWithOwnLIDMapping(source.RecipientAlt, source.Chat) {
+				source.RecipientAlt = types.EmptyJID
+			}
 		}
 	} else if from.IsBot() {
 		source.Sender = from
@@ -1147,12 +1153,16 @@ func (cli *Client) storeLIDSyncMessage(ctx context.Context, msg []byte) {
 				Msg("Saved chat DB LID migration timestamp")
 		}
 	}
-	lidPairs := make([]store.LIDMapping, len(decoded.PnToLidMappings))
-	for i, mapping := range decoded.PnToLidMappings {
-		lidPairs[i] = store.LIDMapping{
+	lidPairs := make([]store.LIDMapping, 0, len(decoded.PnToLidMappings))
+	for _, mapping := range decoded.PnToLidMappings {
+		pair := store.LIDMapping{
 			LID: types.JID{User: strconv.FormatUint(mapping.GetAssignedLid(), 10), Server: types.HiddenUserServer},
 			PN:  types.JID{User: strconv.FormatUint(mapping.GetPn(), 10), Server: types.DefaultUserServer},
 		}
+		if cli.conflictsWithOwnLIDMapping(pair.LID, pair.PN) {
+			continue
+		}
+		lidPairs = append(lidPairs, pair)
 	}
 	err = cli.Store.LIDs.PutManyLIDMappings(ctx, lidPairs)
 	if err != nil {
